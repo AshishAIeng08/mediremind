@@ -919,3 +919,64 @@ form {
     height: 21px;
   }
 }
+
+.auth {
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 32px;
+}
+.auth-card h1 {
+  margin: 8px 0 0;
+  font-size: 24px;
+}
+.auth-card p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.auth-card label {
+  font-size: 14px;
+  margin-top: 8px;
+}
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--purple);
+  font-weight: 700;
+}
+.auth-card .primary {
+  margin-top: 16px;
+  justify-content: center;
+}
+.auth-card .primary:disabled {
+  opacity: 0.6;
+}
+.auth-error {
+  color: #c0392b !important;
+  font-size: 14px;
+}
+.auth-switch {
+  text-align: center;
+  font-size: 14px;
+}
+.auth-switch a {
+  color: var(--purple);
+}
+.auth-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
