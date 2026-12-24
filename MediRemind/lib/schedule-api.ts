@@ -96,13 +96,41 @@ async function parse(req: Request) {
 type Snapshot = {
   version: number;
   body: string;
-  owner: string | null;
   window_start: number | null;
   writes: number | null;
 };
+type Result<T> = PromiseLike<{
+  data: T | null;
+  error: { code?: string } | null;
+}>;
+// The slice of the Supabase query builder this module uses, so tests can
+// substitute an in-memory store.
+export type RecordsClient = {
+  from(table: "records"): {
+    select(columns: string): {
+      eq(
+        column: "owner",
+        value: string,
+      ): { maybeSingle(): Result<Partial<Snapshot>> };
+    };
+    insert(row: Snapshot & { owner: string }): Result<unknown>;
+    update(values: Snapshot): {
+      eq(
+        column: "owner",
+        value: string,
+      ): {
+        eq(
+          column: "version",
+          value: number,
+        ): { select(columns: string): Result<{ version: number }[]> };
+      };
+    };
+  };
+};
+
 export async function schedule(
   req: Request,
-  db: D1Database | undefined,
+  db: RecordsClient | undefined,
   user: string | null,
 ) {
   if (!user) return reply(401);
@@ -110,24 +138,18 @@ export async function schedule(
   if (site && site !== "same-origin" && site !== "none") return reply(403);
   if (!db) return reply(503);
   try {
+    const records = db.from("records");
     if (req.method === "GET") {
-      let row = await db
-        .prepare("SELECT * FROM records WHERE id=1")
-        .first<Snapshot>();
+      const { data: row, error } = await records
+        .select("version, body")
+        .eq("owner", user)
+        .maybeSingle();
+      if (error) return reply(503);
       if (!row) return reply(200, { version: 0 });
-      // One-time adoption of the original single-household record on this owner-only site.
-      if (row.owner === null) {
-        await db
-          .prepare("UPDATE records SET owner=? WHERE id=1 AND owner IS NULL")
-          .bind(user)
-          .run();
-        row = await db
-          .prepare("SELECT * FROM records WHERE id=1 AND owner=?")
-          .bind(user)
-          .first<Snapshot>();
-      }
-      if (!row || row.owner !== user) return reply(403);
-      return reply(200, { version: row.version, data: JSON.parse(row.body) });
+      return reply(200, {
+        version: row.version,
+        data: JSON.parse(row.body as string),
+      });
     }
     if (req.method !== "POST") return reply(405, {}, { Allow: "GET, POST" });
     const origin = req.headers.get("origin");
@@ -148,32 +170,44 @@ export async function schedule(
     const { version, data } = input,
       body = JSON.stringify(data),
       minute = Math.floor(Date.now() / 60000);
-    const result = await (
-      version
-        ? db
-            .prepare(
-              `UPDATE records SET body=?, version=version+1,
-     writes=CASE WHEN window_start=? THEN writes+1 ELSE 1 END, window_start=?
-     WHERE id=1 AND version=? AND owner=? AND (window_start IS NOT ? OR writes<60)`,
-            )
-            .bind(body, minute, minute, version, user, minute)
-        : db
-            .prepare(
-              "INSERT OR IGNORE INTO records (id,version,body,owner,window_start,writes) VALUES (1,1,?,?,?,1)",
-            )
-            .bind(body, user, minute)
-    ).run();
-    if (result.meta.changes === 1) return reply(200, { version: version + 1 });
-    const found = await db
-      .prepare("SELECT owner,window_start,writes FROM records WHERE id=1")
-      .first<Snapshot>();
-    if (found && found.owner !== user) return reply(403);
-    if (found?.window_start === minute && Number(found.writes) >= 60)
+    if (!version) {
+      const { error } = await records.insert({
+        owner: user,
+        version: 1,
+        body,
+        window_start: minute,
+        writes: 1,
+      });
+      if (!error) return reply(200, { version: 1 });
+      return reply(error.code === "23505" ? 409 : 503);
+    }
+    const { data: current, error: readError } = await records
+      .select("version, window_start, writes")
+      .eq("owner", user)
+      .maybeSingle();
+    if (readError) return reply(503);
+    if (!current || current.version !== version) return reply(409);
+    const sameWindow = current.window_start === minute;
+    if (sameWindow && Number(current.writes) >= 60)
       return reply(
         429,
         {},
         { "Retry-After": String(60 - (Math.floor(Date.now() / 1000) % 60)) },
       );
+    // The version match makes the write compare-and-set: a concurrent writer
+    // bumps the version first, so this update then matches no rows.
+    const { data: updated, error } = await records
+      .update({
+        version: version + 1,
+        body,
+        window_start: minute,
+        writes: sameWindow ? Number(current.writes) + 1 : 1,
+      })
+      .eq("owner", user)
+      .eq("version", version)
+      .select("version");
+    if (error) return reply(503);
+    if (updated?.length === 1) return reply(200, { version: version + 1 });
     return reply(409);
   } catch {
     return reply(503);

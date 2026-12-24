@@ -12,7 +12,6 @@
 # Generated builds and framework state
 /dist/
 /.next/
-/.vinext/
 /out/
 next-env.d.ts
 *.tsbuildinfo
@@ -28,12 +27,8 @@ yarn-error.log*
 
 # Local environment and keys
 .env*
-.dev.vars*
 *.pem
 
-# Checkout-local tool state
-/.wrangler/
-/.sites-runtime/
 
 # Workspace scaffolding and publication archives
 /.agents/
@@ -45,8 +40,8 @@ yarn-error.log*
 .DS_Store
 
 # Local data and secrets
-*.sqlite*
-*.db
+
+
 *.key
 *.p12
 *.zip

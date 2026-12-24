@@ -4,17 +4,18 @@ MediRemind is a medication adherence demo for a patient and caregiver sharing on
 
 ## Local setup
 
-Use Node.js 24 and npm. From the repository root, run the following commands. Apply each SQL migration only once to a fresh local database.
+Use Node.js 22 or later and npm. The app is a standard Next.js app that stores data in Supabase Postgres.
+
+1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the Vercel Supabase integration adds both).
+2. Apply `supabase/migrations/0001_create_records.sql` once to the database.
+3. Run:
 
 ```sh
 npm ci
-npm run build
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_long_marvel_apes.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_yummy_vargas.sql
 npm run dev
 ```
 
-Open the local URL printed by the dev server. Run `node --test tests/schedule.test.mjs` to test the schedule API with an isolated database.
+Run `npm test` to test the schedule API against an in-memory table.
 
 ## Repository guide
 
@@ -24,13 +25,15 @@ Open the local URL printed by the dev server. Run `node --test tests/schedule.te
 | app/globals.css | Responsive layout and styling |
 | app/api/state/route.ts | Private API entry point |
 | lib | Schedule validation, stock tracking and reminders |
-| db and drizzle | Database schema and migrations |
+| supabase | Database migrations |
+| lib/supabase, proxy.ts | Supabase clients and session refresh |
+| app/auth | Sign in and sign up pages |
 | public | Avatars, fonts, icons and local OCR runtime |
 | tests | Backend tests |
 
 ## Hosting and privacy
 
-This export is based on version 4 of the Sites application. Production uses the Sites identity gateway and Cloudflare D1. The original hosting ID has been removed. The local development server uses a fictional identity. Never expose that server publicly or trust client-provided identity headers. Use fictional records only. GitHub stores the source. GitHub Pages alone cannot run the backend.
+Deploy to Vercel with the project Root Directory set to `MediRemind` and the Next.js framework preset. Users sign in with Supabase Auth (email and password). Each account has one private record, enforced by row level security on `public.records`. Use fictional records only.
 
 ## Demonstration
 
@@ -41,11 +44,8 @@ This export is based on version 4 of the Sites application. Production uses the 
 
 The app signals changes between tabs, checks on focus and polls every 2.5 seconds while running. Background throttling, connectivity, and clock changes affect reminders. Automatic catch-up covers 30 days. The demo clock starts at 13:55 and freezes after an hour. This is a shared single record with version checks, not separate authenticated accounts. Edits change the label and time shown for historical entries. Use one time zone. Do not enter personal health information or rely on this for care.
 
-OCR runs in a browser worker using Tesseract.js 6, tesseract.js-core 6 and @tesseract.js-data/eng 1.0.0 (MIT, Balearica and contributors). Images remain local. Saved fields go to D1. Browser speech recognition may process audio remotely. Schedule answers use keyword matching. No external messaging service is connected.
+OCR runs in a browser worker using Tesseract.js 6, tesseract.js-core 6 and @tesseract.js-data/eng 1.0.0 (MIT, Balearica and contributors). Images remain local. Saved fields go to Supabase. Browser speech recognition may process audio remotely. Schedule answers use keyword matching. No external messaging service is connected.
 
 ## Backend checks and access
-Keep this demo owner-only. The original record has no identity. Its first authenticated read after migration attaches the site-scoped user ID, and all later reads and writes require that same ID. The development build uses a fictional identity when no user is present. Never expose a development server. Apply 0000 then 0001 to a fresh local DB. The hosting workflow handles the live migration.
 
-Run `node --test tests/schedule.test.mjs` on Node 24 after installation. The tests create their own disposable Miniflare D1 instance and do not touch the preview or live database. Run `node_modules/.bin/tsc --noEmit` for types.
-
-The API validates the full snapshot and enforces a 512 KiB request cap, version checks and 60 successful writes per calendar minute per schedule. The browser manages reminders, analytics, and alert generation. The API stores changes and checks ownership. The app has no verified medical audit trail, separate caregiver permissions, production messaging or clinical certification. Use fictional data.
+Every request to `/api/state` requires a signed-in Supabase user, a same-origin `Origin`, the `x-medi` header and JSON content. Reads and writes run with the user's own session, so row level security limits them to that user's row. Writes are version-checked and limited to 60 per minute.

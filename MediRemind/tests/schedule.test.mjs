@@ -1,7 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { Miniflare } from "miniflare";
 import { schedule } from "../lib/schedule-api.ts";
 import {
   seed,
@@ -15,28 +13,47 @@ import {
 } from "../lib/doses.mjs";
 const origin = "https://example.test";
 const headers = { "Content-Type": "application/json", "x-medi": "1", origin };
-test("Schedule API with an isolated D1 database", async (t) => {
-  const mf = new Miniflare({
-    modules: true,
-    script: "export default {fetch(){return new Response()}}",
-    d1Databases: ["DB"],
-  });
-  t.after(() => mf.dispose());
-  const db = await mf.getD1Database("DB");
-  async function migrate(file) {
-    for (const statement of readFileSync(
-      "drizzle/" + file + ".sql",
-      "utf8",
-    ).split("--> statement-breakpoint"))
-      await db.prepare(statement.trim()).run();
-  }
-  await migrate("0000_long_marvel_apes");
+// In-memory stand-in for the Supabase "records" table, keyed by owner.
+function fakeRecords() {
+  const rows = new Map();
+  const db = {
+    from: () => ({
+      select: () => ({
+        eq: (_c, owner) => ({
+          maybeSingle: async () => ({ data: rows.get(owner) ?? null, error: null }),
+        }),
+      }),
+      insert: async (row) => {
+        if (rows.has(row.owner)) return { data: null, error: { code: "23505" } };
+        rows.set(row.owner, { ...row });
+        return { data: null, error: null };
+      },
+      update: (values) => ({
+        eq: (_c, owner) => ({
+          eq: (_v, version) => ({
+            select: async () => {
+              const row = rows.get(owner);
+              if (!row || row.version !== version) return { data: [], error: null };
+              rows.set(owner, { ...row, ...values });
+              return { data: [{ version: values.version }], error: null };
+            },
+          }),
+        }),
+      }),
+    }),
+  };
+  return { db, rows };
+}
+test("Schedule API with an in-memory records table", async (t) => {
+  const { db, rows } = fakeRecords();
   const data = seed();
-  await db
-    .prepare("INSERT INTO records VALUES (1,8,?)")
-    .bind(JSON.stringify(data))
-    .run();
-  await migrate("0001_yummy_vargas");
+  rows.set("owner", {
+    owner: "owner",
+    version: 8,
+    body: JSON.stringify(data),
+    window_start: 0,
+    writes: 0,
+  });
   const call = (body, user = "owner", extra = {}) =>
     schedule(
       new Request(origin + "/api/state", {
@@ -49,7 +66,7 @@ test("Schedule API with an isolated D1 database", async (t) => {
     );
   const get = async () => await (await call()).json();
   const write = (version, data) => call({ version, data });
-  await t.test("Missing identity denied before migration binding", async () => {
+  await t.test("Missing identity denied", async () => {
     assert.equal((await call(undefined, null)).status, 401);
     assert.equal((await call({ version: 8, data }, null)).status, 401);
   });
@@ -58,9 +75,10 @@ test("Schedule API with an isolated D1 database", async (t) => {
     assert.match(res.headers.get("cache-control"), /no-store/);
     assert.deepEqual(await res.json(), { version: 8, data });
   });
-  await t.test("Different identity cannot read or write", async () => {
-    assert.equal((await call(undefined, "other")).status, 403);
-    assert.equal((await call({ version: 8, data }, "other")).status, 403);
+  await t.test("Different identity only sees its own record", async () => {
+    assert.deepEqual(await (await call(undefined, "other")).json(), { version: 0 });
+    assert.equal((await call({ version: 8, data }, "other")).status, 409);
+    assert.equal(rows.get("owner").version, 8);
   });
   await t.test(
     "Invalid origin, missing request marker and invalid media rejected",
@@ -96,7 +114,7 @@ test("Schedule API with an isolated D1 database", async (t) => {
     },
   );
   await t.test("Fresh setup and duplicate initialization", async () => {
-    await db.prepare("DELETE FROM records").run();
+    rows.clear();
     assert.deepEqual(await get(), { version: 0 });
     assert.equal((await write(0, data)).status, 200);
     assert.equal((await write(0, data)).status, 409);
@@ -175,10 +193,10 @@ test("Schedule API with an isolated D1 database", async (t) => {
     ]);
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
     await store({ ...data, demo: 0, logs: {}, meds: [], seen: [] });
-    await db
-      .prepare("UPDATE records SET writes=60,window_start=?")
-      .bind(Math.floor(Date.now() / 60000))
-      .run();
+    Object.assign(rows.get("owner"), {
+      writes: 60,
+      window_start: Math.floor(Date.now() / 60000),
+    });
     assert.equal((await write((await get()).version, data)).status, 429);
   });
 });

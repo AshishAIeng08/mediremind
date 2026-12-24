@@ -1,5 +1,6 @@
 "use client";
 import { useState as state, useEffect as effect, useRef as ref } from "react";
+import { SignOutButton } from "@/components/sign-out-button";
 import {
   LayoutGrid,
   Pill,
@@ -113,7 +114,8 @@ export default function App() {
     ask("");
     toast("");
     scanId.current++;
-    fail("Access unavailable. Reload and sign in with the site owner account.");
+    fail("Your session has ended. Redirecting to sign in…");
+    location.assign("/auth/login");
   }
   async function save(
     data,
@@ -609,6 +611,7 @@ export default function App() {
             <Clock3 />
             {s.demo ? "Demo mode" : "Device time"} · {fmt(clock)}
           </button>
+          <SignOutButton />
           <button className="profile" onClick={() => navigate(5)}>
             <span className="portrait" aria-hidden="true" />
             <div>
