@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798059869233,
+      "tag": "0000_long_marvel_apes",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798061648200,
+      "tag": "0001_yummy_vargas",
+      "breakpoints": true
+    }
+  ]
+}
